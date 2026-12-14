@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>3D glTF / GLB Scene Viewer — Small Apartment (Morning)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter & JetBrains Mono Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #090a0f;
+            font-family: 'Inter', sans-serif;
+            color: #f8fafc;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+            width: 100% !important;
+            height: 100% !important;
+            outline: none;
+        }
+        /* Glassmorphism Styles */
+        .glass-panel {
+            background: rgba(15, 18, 25, 0.68);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.45);
+        }
+        .glass-button {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        .glass-button:hover {
+            background: rgba(255, 255, 255, 0.12);
+            border-color: rgba(255, 255, 255, 0.2);
+            transform: translateY(-1px);
+        }
+        .glass-button:active {
+            transform: translateY(0);
+        }
+        .glass-button.active {
+            background: rgba(245, 158, 11, 0.2);
+            border-color: rgba(245, 158, 11, 0.55);
+            color: #fbbf24;
+        }
+        /* Custom Range Slider */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+        }
+        input[type="range"]::-webkit-slider-runnable-track {
+            height: 5px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.15);
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 15px;
+            height: 15px;
+            border-radius: 50%;
+            background: #fbbf24;
+            border: 2px solid #0f1219;
+            margin-top: -5px;
+            box-shadow: 0 0 10px rgba(251, 191, 36, 0.6);
+            transition: transform 0.15s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+        .mono {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* Subtle pulse for upload CTA */
+        @keyframes softGlow {
+            0%, 100% { box-shadow: 0 0 15px rgba(245, 158, 11, 0.25); }
+            50% { box-shadow: 0 0 25px rgba(245, 158, 11, 0.45); }
+        }
+        .cta-glow {
+            animation: softGlow 3s infinite ease-in-out;
+        }
+    </style>
+
+    <!-- ES Module Import Map for Three.js -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://esm.sh/three@0.164.1",
+                "three/addons/": "https://esm.sh/three@0.164.1/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <!-- Hidden File Input for .glb / .gltf -->
+    <input type="file" id="file-input" accept=".glb,.gltf" class="hidden" />
+
+    <!-- 3D Canvas Container -->
+    <div id="canvas-container"></div>
+
+    <!-- Fullscreen Drag-and-Drop Overlay -->
+    <div id="drop-overlay" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-md transition-opacity duration-200 pointer-events-none">
+        <div class="glass-panel rounded-3xl p-8 md:p-12 border-2 border-dashed border-amber-400/70 flex flex-col items-center text-center max-w-md mx-4">
+            <div class="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center mb-4 text-amber-400">
+                <i data-lucide="box" class="w-8 h-8"></i>
+            </div>
+            <h2 class="text-xl font-semibold text-white mb-2">Drop 3D Model Here</h2>
+            <p class="text-sm text-slate-300">Release your <span class="mono text-amber-300">.glb</span> or <span class="mono text-amber-300">.gltf</span> file to center, normalize coordinates, and inspect in 3D.</p>
+        </div>
+    </div>
+
+    <!-- Toast Notification Container (Replaces alert) -->
+    <div id="toast-container" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 flex flex-col gap-2 pointer-events-none w-full max-w-md px-4"></div>
+
+    <!-- Top HUD Bar -->
+    <header class="fixed top-0 left-0 right-0 z-20 p-3 sm:p-5 flex flex-col lg:flex-row lg:items-start justify-between gap-3 pointer-events-none">
+        
+        <!-- Top-Left: Title, Attribution & Model Telemetry -->
+        <div class="glass-panel rounded-2xl p-3.5 sm:p-4 pointer-events-auto max-w-md">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span id="scene-badge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                            <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+                            Procedural Preview
+                        </span>
+                        <span class="text-[11px] text-slate-400 mono">glTF 2.0</span>
+                    </div>
+                    <h1 id="model-title" class="text-base sm:text-lg font-semibold text-white mt-1.5 tracking-tight leading-snug">
+                        Small Apartment (morning version)
+                    </h1>
+                    <p id="model-author" class="text-xs text-slate-400 mt-0.5">
+                        Author: <span class="text-slate-200">Katydid</span> &bull; Sketchfab Asset Inspector
+                    </p>
+                </div>
+            </div>
+
+            <!-- Mesh / Triangle Stats & Normalization Info -->
+            <div class="mt-3 pt-2.5 border-t border-white/10 grid grid-cols-3 gap-2 text-xs">
+                <div>
+                    <span class="text-slate-400 block text-[10px] uppercase tracking-wider">Meshes</span>
+                    <span id="stat-meshes" class="mono font-medium text-slate-100">0</span>
+                </div>
+                <div>
+                    <span class="text-slate-400 block text-[10px] uppercase tracking-wider">Triangles</span>
+                    <span id="stat-tris" class="mono font-medium text-slate-100">0</span>
+                </div>
+                <div>
+                    <span class="text-slate-400 block text-[10px] uppercase tracking-wider">Origin Offset</span>
+                    <span id="stat-bounds" class="mono font-medium text-emerald-400">Normalized</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Top-Right: Quick Action Bar -->
+        <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+            <!-- Primary Upload Button -->
+            <button id="btn-upload" class="cta-glow bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-semibold text-xs sm:text-sm px-3.5 py-2.5 rounded-xl flex items-center gap-2 shadow-lg transition-all cursor-pointer">
+                <i data-lucide="upload-cloud" class="w-4 h-4"></i>
+                <span>Upload .GLB / .GLTF</span>
+            </button>
+
+            <!-- Reset View -->
+            <button id="btn-reset" title="Reset Camera View (R)" class="glass-panel glass-button text-slate-200 text-xs sm:text-sm px-3 py-2.5 rounded-xl flex items-center gap-1.5 cursor-pointer">
+                <i data-lucide="maximize-2" class="w-4 h-4 text-amber-400"></i>
+                <span class="hidden sm:inline">Reset View</span>
+            </button>
+
+            <!-- Auto-Rotate Toggle -->
+            <button id="btn-autorotate" title="Toggle Auto-Rotate" class="glass-panel glass-button text-slate-200 text-xs sm:text-sm px-3 py-2.5 rounded-xl flex items-center gap-1.5 cursor-pointer">
+                <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                <span class="hidden sm:inline">Auto-Rotate</span>
+            </button>
+
+            <!-- Wireframe Toggle -->
+            <button id="btn-wireframe" title="Toggle Wireframe Inspection" class="glass-panel glass-button text-slate-200 text-xs sm:text-sm px-3 py-2.5 rounded-xl flex items-center gap-1.5 cursor-pointer">
+                <i data-lucide="grid" class="w-4 h-4"></i>
+                <span class="hidden sm:inline">Wireframe</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Non-Intrusive File Upload Helper Banner (Dismissible) -->
+    <div id="info-banner" class="fixed top-44 sm:top-40 lg:top-24 left-1/2 -translate-x-1/2 z-20 w-[92%] max-w-xl pointer-events-auto transition-all duration-300">
+        <div class="glass-panel rounded-2xl px-4 py-2.5 border border-amber-400/25 flex items-center justify-between gap-3 text-xs">
+            <div class="flex items-center gap-2.5 text-slate-200">
+                <i data-lucide="sun" class="w-4 h-4 text-amber-400 shrink-0"></i>
+                <span>
+                    Exploring built-in morning apartment diorama. <strong>Drag &amp; drop</strong> or click <strong>Upload</strong> to load your exact <span class="mono text-amber-300">.glb</span> file.
+                </span>
+            </div>
+            <button id="btn-dismiss-banner" class="text-slate-400 hover:text-white p-1 rounded-lg transition-colors cursor-pointer" aria-label="Dismiss banner">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- Bottom Floating Dock: Camera Presets & Morning Sunlight Controls -->
+    <footer class="fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 w-[95%] max-w-3xl pointer-events-none">
+        <div class="glass-panel rounded-2xl p-3 sm:p-3.5 pointer-events-auto flex flex-col md:flex-row items-center justify-between gap-3">
+            
+            <!-- Camera Presets -->
+            <div class="flex items-center gap-1.5 w-full md:w-auto overflow-x-auto pb-1 md:pb-0 justify-start sm:justify-center">
+                <span class="text-[11px] font-medium text-slate-400 uppercase tracking-wider mr-1 hidden sm:inline">Views:</span>
+                
+                <button data-preset="isometric" class="preset-btn glass-button active text-xs font-medium px-2.5 py-2 rounded-xl flex items-center gap-1.5 whitespace-nowrap cursor-pointer">
+                    <i data-lucide="compass" class="w-3.5 h-3.5"></i>
+                    <span>Isometric</span>
+                </button>
+
+                <button data-preset="window" class="preset-btn glass-button text-xs font-medium px-2.5 py-2 rounded-xl flex items-center gap-1.5 whitespace-nowrap cursor-pointer">
+                    <i data-lucide="sunrise" class="w-3.5 h-3.5"></i>
+                    <span>Morning Window</span>
+                </button>
+
+                <button data-preset="closeup" class="preset-btn glass-button text-xs font-medium px-2.5 py-2 rounded-xl flex items-center gap-1.5 whitespace-nowrap cursor-pointer">
+                    <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                    <span>Interior Close-up</span>
+                </button>
+
+                <button data-preset="topdown" class="preset-btn glass-button text-xs font-medium px-2.5 py-2 rounded-xl flex items-center gap-1.5 whitespace-nowrap cursor-pointer">
+                    <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+                    <span>Floorplan</span>
+                </button>
+            </div>
+
+            <!-- Divider -->
+            <div class="hidden md:block w-px h-7 bg-white/10"></div>
+
+            <!-- Morning Sunlight Controls -->
+            <div class="flex items-center gap-4 w-full md:w-auto justify-between md:justify-end px-1">
+                <div class="flex items-center gap-2 flex-1 md:flex-initial">
+                    <i data-lucide="sun" class="w-4 h-4 text-amber-400 shrink-0" title="Morning Sun Intensity"></i>
+                    <label for="sun-intensity" class="text-[11px] text-slate-300 whitespace-nowrap">Sun</label>
+                    <input id="sun-intensity" type="range" min="0.2" max="4.5" step="0.1" value="2.6" class="w-20 sm:w-24" />
+                </div>
+
+                <div class="flex items-center gap-2 flex-1 md:flex-initial">
+                    <i data-lucide="clock" class="w-4 h-4 text-orange-400 shrink-0" title="Morning Sun Azimuth Angle"></i>
+                    <label for="sun-angle" class="text-[11px] text-slate-300 whitespace-nowrap">Angle</label>
+                    <input id="sun-angle" type="range" min="15" max="165" step="1" value="48" class="w-20 sm:w-24" />
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Subtle Control Hint -->
+        <div class="text-center mt-1.5 hidden sm:block">
+            <span class="text-[11px] text-slate-400/80 bg-slate-950/50 px-2.5 py-0.5 rounded-full backdrop-blur-sm">
+                Left-Click / 1-Finger: Rotate &bull; Scroll / Pinch: Zoom &bull; Right-Click / 2-Finger: Pan
+            </span>
+        </div>
+    </footer>
+
+    <!-- Main Three.js Application Script -->
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+        import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+        // Initialize Lucide Icons
+        lucide.createIcons();
+
+        // --- Application State ---
+        const state = {
+            autoRotate: false,
+            wireframe: false,
+            activePreset: 'isometric',
+            isCustomModel: false,
+            modelRadius: 5,
+            cameraTransition: null // { pos: Vector3, target: Vector3, progress: 0 }
+        };
+
+        // --- DOM Elements ---
+        const container = document.getElementById('canvas-container');
+        const fileInput = document.getElementById('file-input');
+        const dropOverlay = document.getElementById('drop-overlay');
+        const btnUpload = document.getElementById('btn-upload');
+        const btnReset = document.getElementById('btn-reset');
+        const btnAutoRotate = document.getElementById('btn-autorotate');
+        const btnWireframe = document.getElementById('btn-wireframe');
+        const btnDismissBanner = document.getElementById('btn-dismiss-banner');
+        const infoBanner = document.getElementById('info-banner');
+        const sunIntensitySlider = document.getElementById('sun-intensity');
+        const sunAngleSlider = document.getElementById('sun-angle');
+        const presetButtons = document.querySelectorAll('.preset-btn');
+
+        // --- Toast Notification Helper (Replaces alert) ---
+        function showToast(message, type = 'info') {
+            const toastContainer = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const borderColors = {
+                info: 'border-amber-400/40 text-slate-100',
+                success: 'border-emerald-400/50 text-emerald-200',
+                error: 'border-rose-400/50 text-rose-200'
+            };
+            toast.className = `glass-panel rounded-xl px-4 py-3 text-xs sm:text-sm border ${borderColors[type] || borderColors.info} shadow-xl flex items-center justify-between gap-3 transition-all duration-300 opacity-0 translate-y-2`;
+            toast.innerHTML = `<span>${message}</span>`;
+            toastContainer.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('opacity-0', 'translate-y-2');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 4000);
+        }
+
+        // --- 1. Three.js Renderer, Scene & Camera Setup ---
+        const renderer = new THREE.WebGLRenderer({
+            antialias: true,
+            powerPreference: 'high-performance'
+        });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.08;
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color('#0c0e14');
+        scene.fog = new THREE.FogExp2('#0c0e14', 0.022);
+
+        // Subtle studio environment map for realistic PBR reflections on glass/metal
+        const pmremGenerator = new THREE.PMREMGenerator(renderer);
+        scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+        scene.environmentIntensity = 0.45;
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.05, 500);
+        camera.position.set(7.5, 6.2, 7.8);
+
+        // --- 2. OrbitControls with Smooth Damping ---
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.06;
+        controls.screenSpacePanning = true;
+        controls.minDistance = 0.5;
+        controls.maxDistance = 60;
+        controls.maxPolarAngle = Math.PI * 0.85;
+        controls.target.set(0, 1.2, 0);
+
+        // Cancel smooth camera preset transition if user interacts manually
+        controls.addEventListener('start', () => {
+            state.cameraTransition = null;
+        });
+
+        // --- 3. Morning Lighting Rig ---
+        const hemiLight = new THREE.HemisphereLight('#fff5e4', '#1e293b', 0.85);
+        hemiLight.position.set(0, 15, 0);
+        scene.add(hemiLight);
+
+        // Primary Warm Morning Sun
+        const sunLight = new THREE.DirectionalLight('#ffcf87', 2.6);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.near = 0.5;
+        sunLight.shadow.camera.far = 35;
+        const shadowExtent = 7.5;
+        sunLight.shadow.camera.left = -shadowExtent;
+        sunLight.shadow.camera.right = shadowExtent;
+        sunLight.shadow.camera.top = shadowExtent;
+        sunLight.shadow.camera.bottom = -shadowExtent;
+        sunLight.shadow.bias = -0.0005;
+        sunLight.shadow.normalBias = 0.02;
+        scene.add(sunLight);
+
+        // Soft Cool Sky Bounce Light from opposite angle
+        const bounceLight = new THREE.DirectionalLight('#7dd3fc', 0.55);
+        bounceLight.position.set(-6, 5, -6);
+        scene.add(bounceLight);
+
+        function updateSunPosition() {
+            const angleDeg = parseFloat(sunAngleSlider.value);
+            const intensity = parseFloat(sunIntensitySlider.value);
+            const rad = THREE.MathUtils.degToRad(angleDeg);
+            const radius = 12;
+            const elevation = Math.sin(rad) * 9 + 2.5;
+            sunLight.position.set(
+                Math.cos(rad) * radius,
+                elevation,
+                Math.sin(rad) * radius * 0.75
+            );
+            sunLight.intensity = intensity;
+        }
+        updateSunPosition();
+
+        // Subtle Architectural Floor Grid Plinth
+        const gridHelper = new THREE.GridHelper(24, 24, '#272e3f', '#161a24');
+        gridHelper.position.y = -0.01;
+        scene.add(gridHelper);
+
+        // Group holding either the procedural fallback scene or the loaded GLB/GLTF
+        const modelContainer = new THREE.Group();
+        scene.add(modelContainer);
+
+        // --- 4. Procedural "Small Apartment (Morning Version)" Diorama ---
+        function buildProceduralMorningApartment() {
+            clearModelContainer();
+            const apt = new THREE.Group();
+            apt.name = 'Small_Apartment_Morning_Diorama';
+
+            // Shared Materials
+            const wallMat = new THREE.MeshStandardMaterial({ color: '#f3ede2', roughness: 0.85 });
+            const wallAccentMat = new THREE.MeshStandardMaterial({ color: '#d6cbb8', roughness: 0.8 });
+            const woodFloorMat = new THREE.MeshStandardMaterial({ color: '#a87449', roughness: 0.55, metalness: 0.05 });
+            const tileFloorMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.4, metalness: 0.1 });
+            const darkWoodMat = new THREE.MeshStandardMaterial({ color: '#4a3525', roughness: 0.6 });
+            const fabricSofaMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 });
+            const cushionWarmMat = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.85 });
+            const bedSheetMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.8 });
+            const blanketMat = new THREE.MeshStandardMaterial({ color: '#b45309', roughness: 0.85 });
+            const plantGreenMat = new THREE.MeshStandardMaterial({ color: '#2f6f4e', roughness: 0.7 });
+            const terracottaMat = new THREE.MeshStandardMaterial({ color: '#c26d4a', roughness: 0.75 });
+            const windowFrameMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.4, metalness: 0.5 });
+            const glassMat = new THREE.MeshPhysicalMaterial({
+                color: '#fff7ed',
+                transparent: true,
+                opacity: 0.22,
+                roughness: 0.1,
+                transmission: 0.6
+            });
+            const sunbeamMat = new THREE.MeshBasicMaterial({
+                color: '#fde68a',
+                transparent: true,
+                opacity: 0.08,
+                depthWrite: false,
+                side: THREE.DoubleSide
+            });
+
+            // Helper to create meshes cleanly
+            function addBox(w, h, d, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
+                const geo = new THREE.BoxGeometry(w, h, d);
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.position.set(x, y, z);
+                mesh.rotation.set(rx, ry, rz);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                apt.add(mesh);
+                return mesh;
+            }
+
+            // 1. Cutaway Diorama Base & Floor
+            addBox(6.4, 0.25, 5.2, darkWoodMat, 0, 0.125, 0); // Base plinth
+            addBox(6.0, 0.08, 4.8, woodFloorMat, 0, 0.29, 0);  // Hardwood main floor
+            addBox(2.1, 0.09, 2.0, tileFloorMat, -1.95, 0.295, -1.4); // Kitchen & Bath tile zone
+
+            // 2. Cutaway Exterior Walls (Back & Right Walls with Large Morning Windows)
+            // Back Wall (Z = -2.35)
+            addBox(6.1, 2.6, 0.16, wallMat, 0, 1.55, -2.35);
+
+            // Right Wall (X = +2.95) - Constructed around two tall morning windows so sunlight streams in!
+            addBox(0.16, 2.6, 0.8, wallMat, 2.95, 1.55, -1.95); // Back corner pillar
+            addBox(0.16, 2.6, 1.1, wallMat, 2.95, 1.55, 0.15);  // Center mullion wall
+            addBox(0.16, 2.6, 0.7, wallMat, 2.95, 1.55, 2.05);  // Front corner pillar
+            addBox(0.16, 0.55, 4.8, wallMat, 2.95, 0.52, 0);    // Lower window sill wall
+            addBox(0.16, 0.4, 4.8, wallMat, 2.95, 2.65, 0);     // Upper window header
+
+            // Window Frames & Panes
+            [-1.0, 1.2].forEach(zPos => {
+                addBox(0.18, 1.65, 0.06, windowFrameMat, 2.95, 1.62, zPos - 0.52);
+                addBox(0.18, 1.65, 0.06, windowFrameMat, 2.95, 1.62, zPos + 0.52);
+                addBox(0.18, 0.06, 1.1, windowFrameMat, 2.95, 1.62, zPos);
+                const pane = addBox(0.03, 1.6, 1.0, glassMat, 2.95, 1.62, zPos);
+                pane.castShadow = false;
+            });
+
+            // Volumetric-style Morning Sunbeams slanting across the apartment floor
+            const beamGeo = new THREE.PlaneGeometry(3.8, 1.5);
+            const beam1 = new THREE.Mesh(beamGeo, sunbeamMat);
+            beam1.position.set(1.2, 1.15, -1.0);
+            beam1.rotation.set(-0.45, 0.25, 0.52);
+            apt.add(beam1);
+
+            const beam2 = new THREE.Mesh(beamGeo, sunbeamMat);
+            beam2.position.set(1.2, 1.15, 1.2);
+            beam2.rotation.set(-0.45, 0.25, 0.52);
+            apt.add(beam2);
+
+            // 3. Interior Partition Wall (Separating Kitchenette & Bedroom Nook)
+            addBox(0.12, 2.2, 2.1, wallAccentMat, -0.85, 1.35, -1.35);
+
+            // 4. Kitchenette (Back-Left: X: -2.8 to -0.95, Z: -2.25 to -0.5)
+            addBox(1.85, 0.82, 0.62, wallMat, -1.9, 0.74, -1.95); // Lower cabinets
+            addBox(1.9, 0.06, 0.66, darkWoodMat, -1.9, 1.18, -1.95); // Countertop
+            addBox(1.85, 0.65, 0.36, wallAccentMat, -1.9, 2.15, -2.08); // Upper cabinets
+            // Retro Mini Fridge
+            addBox(0.58, 1.35, 0.58, new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.3, metalness: 0.4 }), -2.55, 1.0, -1.15);
+            // Coffee Maker & Morning Mug on Counter
+            addBox(0.22, 0.28, 0.22, windowFrameMat, -1.5, 1.35, -1.92);
+            const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.045, 0.1, 16), cushionWarmMat);
+            mug.position.set(-1.2, 1.26, -1.85);
+            mug.castShadow = true;
+            apt.add(mug);
+
+            // 5. Cozy Bedroom Nook (Back-Center/Right: X: -0.7 to 2.7, Z: -2.2 to -0.3)
+            addBox(1.45, 0.32, 1.95, darkWoodMat, 0.35, 0.48, -1.25); // Bed frame
+            addBox(1.36, 0.22, 1.86, bedSheetMat, 0.35, 0.72, -1.25); // Mattress
+            addBox(1.38, 0.24, 1.15, blanketMat, 0.35, 0.73, -0.88);  // Warm morning duvet
+            // Pillows
+            addBox(0.52, 0.12, 0.34, bedSheetMat, 0.02, 0.88, -1.95, 0.18, 0.05, 0);
+            addBox(0.52, 0.12, 0.34, bedSheetMat, 0.68, 0.88, -1.95, 0.18, -0.05, 0);
+            // Nightstand & Glowing Morning Lamp
+            addBox(0.45, 0.52, 0.45, darkWoodMat, 1.45, 0.58, -1.95);
+            const lampShade = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.1, 0.16, 0.22, 16),
+                new THREE.MeshStandardMaterial({ color: '#fef3c7', emissive: '#f59e0b', emissiveIntensity: 0.65 })
+            );
+            lampShade.position.set(1.45, 1.02, -1.95);
+            apt.add(lampShade);
+
+            // 6. Sunlit Living & Breakfast Area (Front Half: Z: 0.2 to 2.2)
+            // Woven Area Rug
+            addBox(2.6, 0.02, 1.8, new THREE.MeshStandardMaterial({ color: '#e2d5c1', roughness: 0.95 }), 0.65, 0.34, 1.05);
+
+            // Sofa facing the morning window
+            addBox(0.85, 0.38, 1.85, fabricSofaMat, -0.55, 0.52, 1.05); // Seat base
+            addBox(0.22, 0.78, 1.85, fabricSofaMat, -0.88, 0.72, 1.05); // Backrest
+            addBox(0.85, 0.55, 0.18, fabricSofaMat, -0.55, 0.6, 0.2);   // Left arm
+            addBox(0.85, 0.55, 0.18, fabricSofaMat, -0.55, 0.6, 1.9);   // Right arm
+            // Accent Throw Pillows
+            addBox(0.18, 0.32, 0.32, cushionWarmMat, -0.68, 0.82, 0.52, 0, 0.2, -0.25);
+            addBox(0.18, 0.32, 0.32, cushionWarmMat, -0.68, 0.82, 1.55, 0, -0.15, -0.25);
+
+            // Coffee Table with Books & Breakfast Croissant Plate
+            addBox(0.65, 0.06, 1.1, darkWoodMat, 0.55, 0.64, 1.05);
+            [[-0.25, -0.45], [0.25, -0.45], [-0.25, 0.45], [0.25, 0.45]].forEach(([dx, dz]) => {
+                addBox(0.05, 0.3, 0.05, windowFrameMat, 0.55 + dx, 0.48, 1.05 + dz);
+            });
+            addBox(0.24, 0.04, 0.32, cushionWarmMat, 0.55, 0.69, 0.85, 0, 0.2, 0); // Art book
+
+            // Round Breakfast Bistro Table by the Sunny Window
+            const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.05, 24), woodFloorMat);
+            tableTop.position.set(2.15, 0.98, 1.15);
+            tableTop.castShadow = true;
+            tableTop.receiveShadow = true;
+            apt.add(tableTop);
+            const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.65, 16), windowFrameMat);
+            tableLeg.position.set(2.15, 0.65, 1.15);
+            apt.add(tableLeg);
+
+            // Potted Monstera / Fiddle-Leaf Plant Catching Morning Rays
+            const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.34, 18), terracottaMat);
+            pot.position.set(2.45, 0.5, -1.9);
+            pot.castShadow = true;
+            apt.add(pot);
+
+            for (let i = 0; i < 6; i++) {
+                const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), plantGreenMat);
+                const angle = (i / 6) * Math.PI * 2;
+                leaf.scale.set(1.2, 0.45, 0.8);
+                leaf.position.set(
+                    2.45 + Math.cos(angle) * 0.16,
+                    0.82 + (i % 2) * 0.16,
+                    -1.9 + Math.sin(angle) * 0.16
+                );
+                leaf.rotation.set(0.3, angle, 0.4);
+                leaf.castShadow = true;
+                apt.add(leaf);
+            }
+
+            // Framed Wall Art above Bed
+            addBox(0.85, 0.6, 0.04, darkWoodMat, 0.35, 1.85, -2.25);
+            addBox(0.75, 0.5, 0.05, cushionWarmMat, 0.35, 1.85, -2.24);
+
+            modelContainer.add(apt);
+            normalizeAndFrameModel(apt, {
+                title: 'Small Apartment (morning version)',
+                author: 'Katydid (Procedural Morning Preview)',
+                isCustom: false
+            });
+        }
+
+        // --- 5. Bounding-Box Normalization & Telemetry ---
+        function clearModelContainer() {
+            while (modelContainer.children.length > 0) {
+                const child = modelContainer.children[0];
+                modelContainer.remove(child);
+            }
+        }
+
+        function normalizeAndFrameModel(rootObject, meta = {}) {
+            // Reset transform before measuring raw bounds
+            rootObject.position.set(0, 0, 0);
+            rootObject.scale.set(1, 1, 1);
+            rootObject.updateMatrixWorld(true);
+
+            // Compute raw bounding box (handles Sketchfab offsets like [-4307, -3811, 1177])
+            const rawBox = new THREE.Box3().setFromObject(rootObject);
+            const rawSize = new THREE.Vector3();
+            const rawCenter = new THREE.Vector3();
+            rawBox.getSize(rawSize);
+            rawBox.getCenter(rawCenter);
+
+            const maxDim = Math.max(rawSize.x, rawSize.y, rawSize.z) || 1;
+            const targetSize = 6.5; // Normalize largest dimension to 6.5 world units
+            const scaleFactor = targetSize / maxDim;
+
+            // Apply scale and center horizontally at (0,0) with bottom resting at Y = 0
+            rootObject.scale.setScalar(scaleFactor);
+            rootObject.updateMatrixWorld(true);
+
+            const scaledBox = new THREE.Box3().setFromObject(rootObject);
+            const scaledCenter = new THREE.Vector3();
+            scaledBox.getCenter(scaledCenter);
+
+            rootObject.position.x -= scaledCenter.x;
+            rootObject.position.z -= scaledCenter.z;
+            rootObject.position.y -= scaledBox.min.y; // Sit cleanly on ground grid Y = 0
+            rootObject.updateMatrixWorld(true);
+
+            // Count meshes and triangles, enable shadows & wireframe sync
+            let meshCount = 0;
+            let triangleCount = 0;
+
+            rootObject.traverse((node) => {
+                if (node.isMesh) {
+                    meshCount++;
+                    node.castShadow = true;
+                    node.receiveShadow = true;
+
+                    if (node.geometry) {
+                        const posAttr = node.geometry.attributes.position;
+                        if (node.geometry.index) {
+                            triangleCount += node.geometry.index.count / 3;
+                        } else if (posAttr) {
+                            triangleCount += posAttr.count / 3;
+                        }
+                    }
+
+                    // Apply current wireframe state
+                    if (node.material) {
+                        const mats = Array.isArray(node.material) ? node.material : [node.material];
+                        mats.forEach(m => {
+                            if ('wireframe' in m) m.wireframe = state.wireframe;
+                        });
+                    }
+                }
+            });
+
+            // Recompute final bounding sphere for camera presets
+            const finalBox = new THREE.Box3().setFromObject(rootObject);
+            const finalSphere = new THREE.Sphere();
+            finalBox.getBoundingSphere(finalSphere);
+            state.modelRadius = Math.max(finalSphere.radius, 2.5);
+
+            // Update UI Metadata
+            document.getElementById('model-title').textContent = meta.title || 'Loaded 3D Model';
+            document.getElementById('model-author').innerHTML = meta.author
+                ? `Author: <span class="text-slate-200">${meta.author}</span>`
+                : `Source: <span class="text-slate-200">Local glTF / GLB Asset</span>`;
+
+            const badge = document.getElementById('scene-badge');
+            if (meta.isCustom) {
+                badge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Loaded Asset`;
+            } else {
+                badge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/20 text-amber-300 border border-amber-500/30';
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span> Procedural Preview`;
+            }
+
+            document.getElementById('stat-meshes').textContent = meshCount.toLocaleString();
+            document.getElementById('stat-tris').textContent = Math.round(triangleCount).toLocaleString();
+
+            const offsetMag = Math.round(rawCenter.length());
+            document.getElementById('stat-bounds').textContent = offsetMag > 10
+                ? `Centered (-${offsetMag.toLocaleString()}u)`
+                : `Origin [0, 0, 0]`;
+
+            // Frame camera smoothly to Isometric Overview
+            applyCameraPreset('isometric', true);
+        }
+
+        // --- 6. GLTF / GLB Loader Setup ---
+        const gltfLoader = new GLTFLoader();
+        const dracoLoader = new DRACOLoader();
+        dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+        gltfLoader.setDRACOLoader(dracoLoader);
+
+        function loadGLTFFile(file) {
+            if (!file) return;
+            const fileName = file.name;
+            const ext = fileName.split('.').pop().toLowerCase();
+
+            if (ext !== 'glb' && ext !== 'gltf') {
+                showToast('Please select a valid .glb or .gltf 3D model file.', 'error');
+                return;
+            }
+
+            showToast(`Loading "${fileName}"...`, 'info');
+            const objectURL = URL.createObjectURL(file);
+
+            gltfLoader.load(
+                objectURL,
+                (gltf) => {
+                    clearModelContainer();
+                    const loadedScene = gltf.scene || gltf.scenes[0];
+                    modelContainer.add(loadedScene);
+
+                    // Extract glTF asset metadata if available (e.g. Sketchfab extras)
+                    const assetExtras = gltf.asset?.extras || {};
+                    const title = assetExtras.title || fileName.replace(/\.(glb|gltf)$/i, '');
+                    const author = assetExtras.author || gltf.asset?.generator || 'glTF 2.0 Scene';
+
+                    state.isCustomModel = true;
+                    infoBanner.classList.add('hidden');
+
+                    normalizeAndFrameModel(loadedScene, {
+                        title,
+                        author,
+                        isCustom: true
+                    });
+
+                    URL.revokeObjectURL(objectURL);
+                    showToast(`Successfully loaded "${title}"!`, 'success');
+                },
+                undefined,
+                (error) => {
+                    console.error('Error parsing glTF/GLB:', error);
+                    URL.revokeObjectURL(objectURL);
+                    showToast('Could not parse file. Ensure external .bin/textures are packed into a single .glb.', 'error');
+                }
+            );
+        }
+
+        // --- 7. Camera Angle Presets ---
+        function applyCameraPreset(presetName, instant = false) {
+            state.activePreset = presetName;
+            presetButtons.forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.preset === presetName);
+            });
+
+            const r = state.modelRadius;
+            let targetPos = new THREE.Vector3();
+            let targetLook = new THREE.Vector3(0, r * 0.28, 0);
+
+            switch (presetName) {
+                case 'isometric':
+                    targetPos.set(r * 1.45, r * 1.15, r * 1.5);
+                    break;
+                case 'window':
+                    // Looking in from the sunlit morning window angle
+                    targetPos.set(r * 1.65, r * 0.65, r * 0.25);
+                    targetLook.set(-r * 0.2, r * 0.28, 0);
+                    break;
+                case 'closeup':
+                    // Low, intimate interior eye-level view
+                    targetPos.set(r * 0.65, r * 0.42, r * 0.72);
+                    targetLook.set(0, r * 0.25, -r * 0.15);
+                    break;
+                case 'topdown':
+                    // Architectural floorplan view
+                    targetPos.set(0.01, r * 2.15, 0.01);
+                    targetLook.set(0, 0.1, 0);
+                    break;
+            }
+
+            if (instant) {
+                camera.position.copy(targetPos);
+                controls.target.copy(targetLook);
+                controls.update();
+                state.cameraTransition = null;
+            } else {
+                state.cameraTransition = {
+                    startPos: camera.position.clone(),
+                    endPos: targetPos,
+                    startTarget: controls.target.clone(),
+                    endTarget: targetLook,
+                    progress: 0
+                };
+            }
+        }
+
+        // --- 8. UI & Drag-and-Drop Event Listeners ---
+        btnUpload.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files && e.target.files[0]) {
+                loadGLTFFile(e.target.files[0]);
+                fileInput.value = '';
+            }
+        });
+
+        btnReset.addEventListener('click', () => {
+            applyCameraPreset('isometric', false);
+        });
+
+        btnAutoRotate.addEventListener('click', () => {
+            state.autoRotate = !state.autoRotate;
+            controls.autoRotate = state.autoRotate;
+            controls.autoRotateSpeed = 1.4;
+            btnAutoRotate.classList.toggle('active', state.autoRotate);
+        });
+
+        btnWireframe.addEventListener('click', () => {
+            state.wireframe = !state.wireframe;
+            btnWireframe.classList.toggle('active', state.wireframe);
+            modelContainer.traverse((node) => {
+                if (node.isMesh && node.material) {
+                    const mats = Array.isArray(node.material) ? node.material : [node.material];
+                    mats.forEach(m => {
+                        if ('wireframe' in m) m.wireframe = state.wireframe;
+                    });
+                }
+            });
+        });
+
+        btnDismissBanner.addEventListener('click', () => {
+            infoBanner.classList.add('opacity-0', 'pointer-events-none');
+            setTimeout(() => infoBanner.classList.add('hidden'), 300);
+        });
+
+        presetButtons.forEach(btn => {
+            btn.addEventListener('click', () => {
+                applyCameraPreset(btn.dataset.preset, false);
+            });
+        });
+
+        sunIntensitySlider.addEventListener('input', updateSunPosition);
+        sunAngleSlider.addEventListener('input', updateSunPosition);
+
+        // Keyboard shortcuts
+        window.addEventListener('keydown', (e) => {
+            if (e.key.toLowerCase() === 'r') applyCameraPreset('isometric', false);
+            if (e.key.toLowerCase() === 'w') btnWireframe.click();
+            if (e.code === 'Space') {
+                e.preventDefault();
+                btnAutoRotate.click();
+            }
+        });
+
+        // Window Drag-and-Drop Handlers
+        let dragCounter = 0;
+        window.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            dragCounter++;
+            dropOverlay.classList.remove('hidden');
+            dropOverlay.classList.add('flex');
+        });
+
+        window.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            dragCounter--;
+            if (dragCounter <= 0) {
+                dragCounter = 0;
+                dropOverlay.classList.add('hidden');
+                dropOverlay.classList.remove('flex');
+            }
+        });
+
+        window.addEventListener('dragover', (e) => {
+            e.preventDefault();
+        });
+
+        window.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dragCounter = 0;
+            dropOverlay.classList.add('hidden');
+            dropOverlay.classList.remove('flex');
+
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                loadGLTFFile(e.dataTransfer.files[0]);
+            }
+        });
+
+        // Responsive Window Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        });
+
+        // --- 9. Render Loop ---
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+
+            // Smooth cubic easing for camera presets
+            if (state.cameraTransition) {
+                const t = state.cameraTransition;
+                t.progress = Math.min(t.progress + delta * 2.2, 1);
+                const ease = 1 - Math.pow(1 - t.progress, 3);
+
+                camera.position.lerpVectors(t.startPos, t.endPos, ease);
+                controls.target.lerpVectors(t.startTarget, t.endTarget, ease);
+
+                if (t.progress >= 1) {
+                    state.cameraTransition = null;
+                }
+            }
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        // Start application on window load
+        window.onload = () => {
+            buildProceduralMorningApartment();
+            animate();
+        };
+    </script>
+</body>
+</html>
